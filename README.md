@@ -31,8 +31,7 @@ The action is install-only. It never receives, stores, or forwards `RVS_TOKEN`. 
 | Input | Default | Description |
 |---|---:|---|
 | `version` | required | Exact CLI release to install, as `X.Y.Z` or `X.Y.ZrcN`, 0.15.0 or later. |
-| `cache` | `true` | Restore and save the verified extracted bundle using GitHub Actions cache. |
-| `cache-key-suffix` | empty | Explicit cache-busting suffix of at most 128 letters, digits, `.`, `_`, or `-`. |
+| `cache`, `cache-key-suffix` | — | Deprecated and ignored since v0.2.0; GitHub prints a warning when a workflow still sets them. |
 | `github-token` | empty | Optional token for release-asset download. Public stable releases do not require one. |
 
 ## Outputs
@@ -40,21 +39,22 @@ The action is install-only. It never receives, stores, or forwards `RVS_TOKEN`. 
 | Output | Description |
 |---|---|
 | `version` | Exact installed CLI version. |
-| `cache-hit` | `true` when the exact installation came from Actions cache. |
+| `cache-hit` | Always `false`; kept so existing workflows keep working. |
 | `rvs-path` | Absolute path to the executable. |
 
 ## Performance and security
 
-Cache lookup happens before any network or OpenPGP work. On a cache miss the action downloads the installer published with the requested CLI release, that release's signed checksum inventory, and one native portable bundle. Verification cannot be disabled:
+Every run downloads three assets of the requested CLI release in parallel: the native portable archive, the release's checksum inventory, and the inventory's detached OpenPGP signature. Verification cannot be disabled:
 
-- The action bundles the public release-signing key. Before running the installer, it verifies the inventory signature, the installer's SHA-256, and that the installer belongs to the requested release.
-- The installer then verifies the same key, detached signature, and archive SHA-256 before activation.
+- The action bundles the public release-signing key and checks its fingerprint.
+- It verifies the inventory signature with that key, requires exactly one inventory line for the archive, and compares the archive's SHA-256 with it.
+- It refuses archive members outside the release directory, unpacks the verified archive, and checks that the `rvs`, `ravenstash`, and `docker-credential-rvs` launchers are present before adding them to `PATH`.
 
-The cache key includes action schema, OS/libc, architecture, exact CLI version, and the optional suffix. Restored command links are rebuilt relative to the cache root, so caches remain portable across runner tool-cache locations. Only the verified public bundle and its non-secret install receipt are cached. Ravenstash credentials and GitHub tokens are never cached.
+The action does not use GitHub Actions cache, and it does not trust a CLI an earlier job left in the runner tool cache: a rerun on a self-hosted runner replaces that version's directory with a freshly verified one. On GitHub-hosted runners a verified install from GitHub Releases takes about as long as restoring a cache entry of the same size, so a cache would save little and would add an input that later jobs run without checking. The optional `github-token` reaches curl through a private header file in the job's temporary directory, deleted as soon as the downloads finish; it never appears on a command line.
 
-GitHub-hosted runners are ephemeral, so the runner tool cache alone does not span jobs. The optional Actions cache does; whether it beats the GitHub Release CDN depends on bundle size and locality. Set `cache: "false"` when measurement shows a cold verified download is faster for a particular workflow.
+The installed tree, command links, and install receipt match what the CLI's own portable installer produces; CI compares the two for the documented CLI version.
 
-The first release supports Linux glibc/musl and macOS on amd64 and arm64; its CI matrix covers the corresponding GitHub-hosted Ubuntu and macOS runners. Windows should be added only after its PowerShell installer can provide the same exact-version portable contract and cache verification coverage.
+The first release supports Linux glibc/musl and macOS on amd64 and arm64; its CI matrix covers the corresponding GitHub-hosted Ubuntu and macOS runners. Windows should be added only after its PowerShell installer can provide the same exact-version portable contract and verification coverage.
 
 ## Development
 

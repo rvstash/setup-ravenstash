@@ -2,10 +2,10 @@
 set -euo pipefail
 
 version="${RVS_SETUP_VERSION:?RVS_SETUP_VERSION is required}"
-cache_root="${RVS_SETUP_CACHE_ROOT:?RVS_SETUP_CACHE_ROOT is required}"
-versions_directory="${cache_root}/versions"
+install_root="${RVS_SETUP_INSTALL_ROOT:?RVS_SETUP_INSTALL_ROOT is required}"
+versions_directory="${install_root}/versions"
 version_directory="${versions_directory}/${version}"
-bin_directory="${cache_root}/bin"
+bin_directory="${install_root}/bin"
 rvs_path="${bin_directory}/rvs"
 
 fail() {
@@ -19,8 +19,8 @@ fail() {
   && -x "${version_directory}/rvs" ]] \
   || fail "the installation does not contain a regular executable rvs"
 
-# The portable installer uses absolute command links. Rebuild them as relative
-# links so an Actions cache can move between runners with different tool roots.
+# Relative command links keep the installation usable if its directory moves.
+# A rerun on a persistent runner replaces only links this action created.
 install -d -m 0755 "$bin_directory"
 if [[ -e "${versions_directory}/current" && ! -L "${versions_directory}/current" ]]; then
   fail "the installation's current pointer is not a symlink"

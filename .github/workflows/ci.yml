@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
   schedule:
     # Released CLI assets are immutable, but runner images and GitHub's
-    # release and cache services are not.
+    # release services are not.
     - cron: "17 6 * * 1"
 
 permissions:
@@ -72,12 +72,11 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install an exact release without a cache
+      - name: Install an exact release
         id: setup
         uses: ./
         with:
           version: ${{ matrix.version || env.RVS_CLI_VERSION }}
-          cache: "false"
       - name: Check the installed commands
         env:
           EXPECTED_VERSION: ${{ matrix.version || env.RVS_CLI_VERSION }}
@@ -92,62 +91,85 @@ jobs:
           test "$(ravenstash --version)" = "Ravenstash CLI ${EXPECTED_VERSION}"
           command -v docker-credential-rvs
 
-  cache-save:
-    name: Cache save · ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, macos-15-intel]
-    runs-on: ${{ matrix.runner }}
+  install-with-token:
+    name: Install with a GitHub token
+    runs-on: ubuntu-24.04
     steps:
       - name: Check out exact source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install and save a run-scoped cache
+      - name: Install through the release API
         id: setup
         uses: ./
         with:
           version: ${{ env.RVS_CLI_VERSION }}
-          cache-key-suffix: ci-${{ github.run_id }}
-      - name: Check the cache miss
-        env:
-          CACHE_HIT: ${{ steps.setup.outputs.cache-hit }}
-        # The key is shared by every attempt of the run, so a rerun of only the
-        # failed jobs restores what the first attempt saved. A rerun may
-        # therefore hit a cache this job saved earlier.
-        run: |
-          if [[ "$GITHUB_RUN_ATTEMPT" == 1 ]]; then
-            test "$CACHE_HIT" = false
-          fi
-          test "$(rvs --version)" = "Ravenstash CLI ${RVS_CLI_VERSION}"
+          github-token: ${{ github.token }}
+      - name: Check the installed command
+        run: test "$(rvs --version)" = "Ravenstash CLI ${RVS_CLI_VERSION}"
 
-  cache-restore:
-    name: Cache restore · ${{ matrix.runner }}
-    needs: cache-save
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, macos-15-intel]
-    runs-on: ${{ matrix.runner }}
+  installer-parity:
+    name: Installer parity
+    runs-on: ubuntu-24.04
     steps:
       - name: Check out exact source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Restore the run-scoped cache
+      - name: Install with the action
         id: setup
         uses: ./
         with:
           version: ${{ env.RVS_CLI_VERSION }}
-          cache-key-suffix: ci-${{ github.run_id }}
-      - name: Check the restored commands
-        env:
-          CACHE_HIT: ${{ steps.setup.outputs.cache-hit }}
-          RVS_PATH: ${{ steps.setup.outputs.rvs-path }}
+      - name: Install with the CLI's portable installer
         run: |
-          test "$CACHE_HIT" = true
-          test "$(command -v rvs)" = "$RVS_PATH"
-          test "$(rvs --version)" = "Ravenstash CLI ${RVS_CLI_VERSION}"
-          test "$(ravenstash --version)" = "Ravenstash CLI ${RVS_CLI_VERSION}"
-          command -v docker-credential-rvs
+          parity="${RUNNER_TEMP}/installer-parity"
+          install -d -m 0700 "$parity" "${parity}/gnupg"
+          release="https://github.com/rvstash/ravenstash-cli/releases/download/v${RVS_CLI_VERSION}"
+          checksums="ravenstash-cli-v${RVS_CLI_VERSION}-checksums.txt"
+          for asset in ravenstash-cli-install.sh "$checksums" "${checksums}.asc"; do
+            curl --proto '=https' --tlsv1.2 -fsSL --retry 3 "${release}/${asset}" \
+              --output "${parity}/${asset}"
+          done
+          gpg --homedir "${parity}/gnupg" --batch --import keys/ravenstash-cli.asc
+          gpg --homedir "${parity}/gnupg" --batch \
+            --verify "${parity}/${checksums}.asc" "${parity}/${checksums}"
+          awk '$2 == "ravenstash-cli-install.sh"' "${parity}/${checksums}" \
+            | (cd "$parity" && sha256sum --check --strict -)
+          RVS_INSTALL_METHOD=portable \
+          RVS_INSTALL_VERSION="$RVS_CLI_VERSION" \
+          RVS_INSTALL_ROOT="${parity}/versions" \
+          RVS_INSTALL_BIN_DIR="${parity}/bin" \
+          RVS_INSTALL_NO_BANNER=1 \
+          RVS_INSTALL_NO_HINTS=1 \
+            bash "${parity}/ravenstash-cli-install.sh"
+      - name: Compare the two installations
+        env:
+          RVS_PATH: ${{ steps.setup.outputs.rvs-path }}
+        # The action replicates the installer's unpack step; fail when the two
+        # trees, receipts, or command names diverge.
+        run: |
+          action_root="$(dirname "$(dirname "$RVS_PATH")")"
+          parity="${RUNNER_TEMP}/installer-parity"
+          inventory() {
+            (cd "$1" && find . ! -name ravenstash-cli-install.json -printf '%p %y %m %l\n' | sort)
+            (cd "$1" && find . -type f ! -name ravenstash-cli-install.json -exec sha256sum {} + | sort)
+          }
+          diff <(inventory "${action_root}/versions/${RVS_CLI_VERSION}") \
+            <(inventory "${parity}/versions/${RVS_CLI_VERSION}")
+          diff <(ls "${action_root}/bin") <(ls "${parity}/bin")
+          python3 - "$action_root" "$parity" "$RVS_CLI_VERSION" <<'PYTHON'
+          import json
+          import sys
+          from pathlib import Path
+
+          def receipt(root: str) -> dict[str, str]:
+              base = Path(root)
+              data = json.loads((base / "versions" / sys.argv[3] / "ravenstash-cli-install.json").read_text())
+              assert data.pop("install_root") == str((base / "versions").resolve()), data
+              assert data.pop("bin_directory") == str((base / "bin").resolve()), data
+              return data
+
+          action, installer = receipt(sys.argv[1]), receipt(sys.argv[2])
+          assert action == installer, (action, installer)
+          PYTHON

@@ -5,11 +5,11 @@ This repository owns the public `setup-ravenstash` GitHub Action. The action ins
 ## Boundaries
 
 - Keep this an install-only action. Do not perform login, accept `RVS_TOKEN`, select an account or repository, or publish packages.
-- Use the Ravenstash CLI's signed portable installer path. Do not use APT, pip, npm, Homebrew, or another package manager to install `rvs`.
-- Install only the exact CLI version the workflow names. Do not add a default version, resolve a "latest" release, or download the installer from anywhere but the requested release's assets.
+- Install the CLI's signed portable release archive and reproduce the layout, command links, and receipt of the CLI's portable installer; the `installer-parity` CI job enforces this. Do not use APT, pip, npm, Homebrew, or another package manager to install `rvs`.
+- Install only the exact CLI version the workflow names. Do not add a default version, resolve a "latest" release, or download anything but the requested release's assets.
 - Signature and checksum verification are mandatory and cannot be disabled.
 - Keep the release-signing public key pinned in `keys/`; key rotation requires an explicitly reviewed action update before a CLI release trusts the new key.
-- Caches may contain only verified public CLI bundles and non-secret receipts.
+- Verify the release on every run. Do not reintroduce GitHub Actions cache or reuse a CLI an earlier job left on the runner without verifying it again.
 - Keep the initial action compatible with GitHub-hosted Linux and macOS runners. Add Windows only with equivalent release authentication and tests.
 - Pin every third-party action by full commit SHA.
 

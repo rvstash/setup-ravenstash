@@ -11,19 +11,6 @@ write_output() {
 }
 
 requested_version="${INPUT_VERSION:-}"
-cache_enabled="${INPUT_CACHE:-true}"
-cache_key_suffix="${INPUT_CACHE_KEY_SUFFIX:-}"
-
-case "$cache_enabled" in
-  true | false) ;;
-  *) fail "cache must be true or false" ;;
-esac
-if [[ -n "$cache_key_suffix" && ! "$cache_key_suffix" =~ ^[A-Za-z0-9._-]+$ ]]; then
-  fail "cache-key-suffix may contain only letters, digits, dot, underscore, and hyphen"
-fi
-if (( ${#cache_key_suffix} > 128 )); then
-  fail "cache-key-suffix must not exceed 128 characters"
-fi
 [[ -n "$requested_version" ]] \
   || fail "version is required: set it to an exact CLI release such as 0.18.0"
 version_pattern='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(rc[1-9][0-9]*)?$'
@@ -32,7 +19,7 @@ version_pattern='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(rc[1-9][0-9]
 major="${BASH_REMATCH[1]}"
 minor="${BASH_REMATCH[2]}"
 if (( major == 0 && minor < 15 )); then
-  fail "version must be 0.15.0 or later; earlier CLI releases have no portable installer"
+  fail "version must be 0.15.0 or later; earlier CLI releases have no portable archive"
 fi
 
 case "$(uname -s)" in
@@ -72,22 +59,11 @@ case "$(uname -m)" in
 esac
 target="${system_name}-${architecture}"
 
-temporary_root="$(mktemp -d "${RUNNER_TEMP:?RUNNER_TEMP is required}/setup-ravenstash.XXXXXX")"
-trap 'rm -rf -- "$temporary_root"' EXIT
-installer="${temporary_root}/install.sh"
-resolved_version="$requested_version"
-
+work_root="$(mktemp -d "${RUNNER_TEMP:?RUNNER_TEMP is required}/setup-ravenstash.XXXXXX")"
 tool_cache="${RUNNER_TOOL_CACHE:-${RUNNER_TEMP}/tool-cache}"
-cache_root="${tool_cache}/ravenstash/setup-ravenstash/v2/${target}/${resolved_version}"
-cache_key="setup-ravenstash-v2-${target}-${resolved_version}"
-if [[ -n "$cache_key_suffix" ]]; then
-  cache_key="${cache_key}-${cache_key_suffix}"
-fi
+install_root="${tool_cache}/ravenstash-cli/${requested_version}/${target}"
 
-write_output installer "$installer"
-write_output work-root "$temporary_root"
-write_output version "$resolved_version"
+write_output version "$requested_version"
 write_output target "$target"
-write_output cache-root "$cache_root"
-write_output cache-key "$cache_key"
-trap - EXIT
+write_output work-root "$work_root"
+write_output install-root "$install_root"
