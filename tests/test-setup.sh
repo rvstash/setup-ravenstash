@@ -341,4 +341,284 @@ if RVS_SETUP_WORK_ROOT="$outside_cleanup_root" bash "${root}/scripts/cleanup.sh"
 fi
 test -d "$outside_cleanup_root"
 
+# Authentication settings. Every run sees planted credential markers; none may
+# reach GITHUB_ENV, GITHUB_OUTPUT, or a log.
+secret_markers=(
+  marker-oidc-request-url-5c1e
+  marker-oidc-request-token-9a7d
+  marker-rvs-token-3f08
+  marker-unexpected-field-b2c4
+)
+export ACTIONS_ID_TOKEN_REQUEST_URL="https://token.invalid/${secret_markers[0]}?api-version=2.0"
+export ACTIONS_ID_TOKEN_REQUEST_TOKEN="${secret_markers[1]}"
+export RVS_TOKEN="${secret_markers[2]}"
+auth_root="${temporary_directory}/auth"
+mkdir -p "$auth_root"
+auth_case=0
+
+# Runs configure.sh with the given input variables. Leaves the case's files in
+# case_env, case_output, and case_log, and returns the script's status.
+run_configure() {
+  auth_case=$((auth_case + 1))
+  case_env="${auth_root}/configure-${auth_case}.env"
+  case_output="${auth_root}/configure-${auth_case}.output"
+  case_log="${auth_root}/configure-${auth_case}.log"
+  : > "$case_env"
+  : > "$case_output"
+  # env options such as -u must come before every assignment.
+  env "$@" RVS_SETUP_VERSION="${CASE_VERSION:-0.22.0}" GITHUB_ENV="$case_env" \
+    GITHUB_OUTPUT="$case_output" "$BASH" "${root}/scripts/configure.sh" > "$case_log" 2>&1
+}
+
+expect_configure_failure() {
+  local message="$1"
+  shift
+  if run_configure "$@"; then
+    fail_test "expected configure to fail with: ${message} ($*)"
+  fi
+  grep -Fq -- "setup-ravenstash: error: ${message}" "$case_log" \
+    || fail_test "expected configure to print: ${message}; got: $(cat "$case_log")"
+  test ! -s "$case_env" || fail_test "a failed configure wrote GITHUB_ENV ($*)"
+  test ! -s "$case_output" || fail_test "a failed configure wrote GITHUB_OUTPUT ($*)"
+}
+
+expect_env() {
+  local expected
+  expected="$(printf '%s\n' "$@")"
+  test "$(cat "$case_env")" = "$expected" \
+    || fail_test "unexpected GITHUB_ENV: $(cat "$case_env"); expected: ${expected}"
+}
+
+valid_workload=wk_7d2mq4xp
+
+# Token mode is the default and pins rvs to RVS_TOKEN on every CLI version.
+run_configure || fail_test "default token mode failed"
+expect_env RVS_AUTH=token
+grep -Fqx auth=token "$case_output"
+grep -Fq 'authenticate with RVS_TOKEN' "$case_log"
+for version in 0.15.0 0.21.0 0.22.0rc1; do
+  CASE_VERSION="$version" run_configure RVS_SETUP_AUTH=token \
+    || fail_test "token mode failed with ${version}"
+  expect_env RVS_AUTH=token
+done
+run_configure RVS_SETUP_AUTH= || fail_test "an empty auth input did not select token mode"
+expect_env RVS_AUTH=token
+run_configure RVS_SETUP_AUTH=token RVS_SETUP_API_URL=https://api.example.test \
+  || fail_test "token mode with api-url failed"
+expect_env RVS_AUTH=token RVS_API_URL=https://api.example.test
+for check_value in true false; do
+  run_configure RVS_SETUP_AUTH=token RVS_SETUP_CHECK="$check_value" \
+    || fail_test "token mode with check ${check_value} failed"
+  grep -Fq 'check is only used with auth: oidc; ignoring it' "$case_log"
+  expect_env RVS_AUTH=token
+done
+expect_configure_failure 'workload is only used with auth: oidc' \
+  RVS_SETUP_AUTH=token RVS_SETUP_WORKLOAD="$valid_workload"
+expect_configure_failure 'audience is only used with auth: oidc' \
+  RVS_SETUP_AUTH=token RVS_SETUP_AUDIENCE=https://api.example.test
+for invalid_auth in OIDC Token none oidc2 ' token'; do
+  expect_configure_failure 'auth must be token or oidc' RVS_SETUP_AUTH="$invalid_auth"
+done
+for invalid_check in yes 1 TRUE no; do
+  expect_configure_failure 'check must be true or false' \
+    RVS_SETUP_AUTH=oidc RVS_SETUP_WORKLOAD="$valid_workload" RVS_SETUP_CHECK="$invalid_check"
+done
+
+# OIDC mode exports the workload settings and never the GitHub request variables.
+run_configure RVS_SETUP_AUTH=oidc RVS_SETUP_WORKLOAD="$valid_workload" \
+  || fail_test "oidc mode failed: $(cat "$case_log")"
+expect_env RVS_AUTH=oidc "RVS_WORKLOAD=${valid_workload}"
+grep -Fqx auth=oidc "$case_output"
+run_configure RVS_SETUP_AUTH=oidc RVS_SETUP_WORKLOAD="$valid_workload" RVS_SETUP_CHECK=false \
+  RVS_SETUP_AUDIENCE=https://api.example.test RVS_SETUP_API_URL=https://api.example.test:8443/base/ \
+  || fail_test "oidc mode with audience and api-url failed: $(cat "$case_log")"
+expect_env RVS_AUTH=oidc "RVS_WORKLOAD=${valid_workload}" \
+  RVS_OIDC_AUDIENCE=https://api.example.test RVS_API_URL=https://api.example.test:8443/base/
+expect_configure_failure 'workload is required with auth: oidc' RVS_SETUP_AUTH=oidc
+for invalid_workload in wk_7d2mq4x wk_7d2mq4xpp WK_7d2mq4xp wk_7D2MQ4XP wk_1d2mq4xp \
+  wk_ld2mq4xp wk_od2mq4xp wk_0d2mq4xp ac_7d2mq4xp " ${valid_workload}" "${valid_workload} "; do
+  expect_configure_failure 'workload must be a workload reference' \
+    RVS_SETUP_AUTH=oidc RVS_SETUP_WORKLOAD="$invalid_workload"
+done
+for invalid_audience in 'https://api.example.test x' $'https://api.example.test\t' \
+  "$(printf 'a%.0s' {1..256})"; do
+  expect_configure_failure 'audience must be 1 to 255 visible ASCII characters' \
+    RVS_SETUP_AUTH=oidc RVS_SETUP_WORKLOAD="$valid_workload" RVS_SETUP_AUDIENCE="$invalid_audience"
+done
+for invalid_api_url in http://api.example.test https://user:secret@api.example.test \
+  https://user@api.example.test 'https://api.example.test/?debug=1' 'https://api.example.test#x' \
+  'https://api.example.test/a b' https:// https://-api.example.test ftp://api.example.test \
+  'https://api.example.test;x' "https://api.example.test/$(printf 'a%.0s' {1..2048})"; do
+  expect_configure_failure 'api-url must be an https:// URL' \
+    RVS_SETUP_AUTH=token RVS_SETUP_API_URL="$invalid_api_url"
+done
+
+# A line break in any input could add a variable to GITHUB_ENV.
+injection=$'\nRVS_TOKEN=injected\nNODE_OPTIONS=--require=/tmp/x'
+for input_name in RVS_SETUP_AUTH RVS_SETUP_WORKLOAD RVS_SETUP_AUDIENCE RVS_SETUP_API_URL RVS_SETUP_CHECK; do
+  case "$input_name" in
+    RVS_SETUP_AUTH) value="oidc${injection}" ;;
+    RVS_SETUP_WORKLOAD) value="${valid_workload}${injection}" ;;
+    RVS_SETUP_AUDIENCE) value="https://api.example.test${injection}" ;;
+    RVS_SETUP_API_URL) value="https://api.example.test${injection}" ;;
+    RVS_SETUP_CHECK) value="true${injection}" ;;
+  esac
+  expect_configure_failure 'inputs must not contain line breaks' \
+    RVS_SETUP_AUTH=oidc RVS_SETUP_WORKLOAD="$valid_workload" "${input_name}=${value}"
+  expect_configure_failure 'inputs must not contain line breaks' \
+    RVS_SETUP_AUTH=oidc RVS_SETUP_WORKLOAD="$valid_workload" "${input_name}=${value//$'\n'/$'\r'}"
+done
+
+# OIDC needs a CLI release with CI federation.
+for old_version in 0.15.0 0.21.0 0.21.9 0.21.9rc2; do
+  CASE_VERSION="$old_version" expect_configure_failure \
+    "CI federation needs rvs 0.22.0 or later; version is ${old_version}" \
+    RVS_SETUP_AUTH=oidc RVS_SETUP_WORKLOAD="$valid_workload"
+done
+for new_version in 0.22.0rc1 0.22.0 0.22.1 0.23.0 1.0.0 10.0.0; do
+  CASE_VERSION="$new_version" run_configure RVS_SETUP_AUTH=oidc RVS_SETUP_WORKLOAD="$valid_workload" \
+    || fail_test "oidc mode failed with ${new_version}: $(cat "$case_log")"
+done
+
+# OIDC needs the job's id-token permission, which GitHub signals with two variables.
+# shellcheck disable=SC2016 # The backticks are part of the message.
+permission_message='this job cannot request a GitHub OIDC token: add `permissions: id-token: write` to this job; workflows triggered from forks never receive an OIDC token'
+expect_configure_failure "$permission_message" -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN \
+  RVS_SETUP_AUTH=oidc RVS_SETUP_WORKLOAD="$valid_workload"
+expect_configure_failure "$permission_message" -u ACTIONS_ID_TOKEN_REQUEST_TOKEN \
+  RVS_SETUP_AUTH=oidc RVS_SETUP_WORKLOAD="$valid_workload"
+expect_configure_failure "$permission_message" ACTIONS_ID_TOKEN_REQUEST_URL= \
+  RVS_SETUP_AUTH=oidc RVS_SETUP_WORKLOAD="$valid_workload"
+run_configure -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN \
+  || fail_test "token mode needs no OIDC permission"
+
+# The scripts expand RVS_TOKEN nowhere and the GitHub request variables only
+# in configure.sh's presence test.
+if grep -nE '\$\{?RVS_TOKEN' "${root}"/scripts/*.sh; then
+  fail_test "a script expands RVS_TOKEN"
+fi
+request_references="$(grep -hoE '.{0,6}ACTIONS_ID_TOKEN_REQUEST_[A-Z]+.{0,4}' "${root}"/scripts/*.sh)"
+# shellcheck disable=SC2016 # The expected lines are literal source text.
+test "$request_references" = "$(printf '%s\n' \
+  '-z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}"' \
+  '-z "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}"')" \
+  || fail_test "unexpected GitHub request variable use: ${request_references}"
+
+# check.sh runs one exchange through a mocked rvs.
+mock_rvs="${mock_bin}/rvs"
+cat > "$mock_rvs" <<MOCK_RVS
+#!$(command -v bash)
+printf '%s\n' "\$*" >> "\${MOCK_RVS_LOG:?}"
+expected="auth ci check --json"
+[[ "\${MOCK_RVS_SCENARIO:-}" != no-python ]] || expected="auth ci check"
+[[ "\$*" == "\$expected" ]] || { printf 'unexpected rvs arguments: %s\n' "\$*" >&2; exit 99; }
+[[ "\${RVS_AUTH:-}" == oidc && "\${RVS_WORKLOAD:-}" == wk_7d2mq4xp ]] || exit 98
+success='{"account": {"ref": "ac_k3n8q2mz", "kind": "organization", "handle": "example"},
+ "workload": {"ref": "wk_7d2mq4xp", "name": "release", "scenario": "organization_workload"},
+ "trust": {"ref": "ft_4hd9x2kq", "provider": "github_actions", "access_ceiling": "ACCESS_VALUE"},
+ "expires_at": "2026-12-11T13:20:00Z", "authorization_expires_at": "EXPIRY_VALUE",
+ "audience": "https://api.example.test", "assertion_source": "github_actions",
+ "debug": "marker-unexpected-field-b2c4"}'
+success="\${success/ACCESS_VALUE/\${MOCK_ACCESS:-read_publish}}"
+success="\${success/EXPIRY_VALUE/\${MOCK_EXPIRY:-2026-12-11T14:05:30Z}}"
+case "\${MOCK_RVS_SCENARIO:-success}" in
+  success) printf '%s\n' "\$success" ;;
+  other-workload) printf '%s\n' "\${success//wk_7d2mq4xp/wk_9d2mq4xp}" ;;
+  not-json) printf 'Workload wk_7d2mq4xp acts for marker-unexpected-field-b2c4\n' ;;
+  no-python) printf 'Workload wk_7d2mq4xp acts for ac_k3n8q2mz (read + publish)\n' ;;
+  denied)
+    printf 'rvs: error: no trust rule of workload wk_7d2mq4xp matches this job (denial dn_q8v3m2xk)\n' >&2
+    printf '%s\n' '{"error": {"code": "workload_trust_denied", "message": "marker-unexpected-field-b2c4", "denial_ref": "dn_q8v3m2xk"}}'
+    exit 77
+    ;;
+  no-permission)
+    printf 'rvs: error: add permissions: id-token: write to this job\n' >&2
+    printf '%s\n' '{"error": "oidc_assertion_unavailable", "detail": "marker-unexpected-field-b2c4"}'
+    exit 78
+    ;;
+  hostile-error)
+    printf 'rvs: error: something failed\n' >&2
+    printf '%s\n' '{"error": {"code": "bad\nRVS_TOKEN=x", "denial_ref": "dn_x marker-unexpected-field-b2c4"}}'
+    exit 1
+    ;;
+  silent-failure) exit 1 ;;
+esac
+MOCK_RVS
+chmod 0755 "$mock_rvs"
+export MOCK_RVS_LOG="${auth_root}/rvs.log"
+
+run_check() {
+  auth_case=$((auth_case + 1))
+  case_output="${auth_root}/check-${auth_case}.output"
+  case_log="${auth_root}/check-${auth_case}.log"
+  : > "$case_output"
+  : > "$MOCK_RVS_LOG"
+  env RVS_AUTH=oidc RVS_WORKLOAD="$valid_workload" RVS_SETUP_RVS_PATH="$mock_rvs" \
+    RVS_SETUP_WORKLOAD="$valid_workload" GITHUB_OUTPUT="$case_output" "$@" \
+    "$BASH" "${root}/scripts/check.sh" > "$case_log" 2>&1
+}
+
+expect_check_failure() {
+  local message="$1"
+  shift
+  if run_check "$@"; then
+    fail_test "expected check to fail with: ${message} ($*)"
+  fi
+  grep -Fq -- "$message" "$case_log" \
+    || fail_test "expected check to print: ${message}; got: $(cat "$case_log")"
+  test ! -s "$case_output" || fail_test "a failed check wrote GITHUB_OUTPUT ($*)"
+}
+
+run_check || fail_test "check failed: $(cat "$case_log")"
+test "$(cat "$case_output")" = "$(printf '%s\n' account=ac_k3n8q2mz access=read_publish)"
+test "$(cat "$case_log")" = \
+  'Ravenstash CI federation: workload wk_7d2mq4xp acts for ac_k3n8q2mz (read + publish) until 14:05 UTC'
+test "$(cat "$MOCK_RVS_LOG")" = "auth ci check --json"
+test -z "$(find "$RUNNER_TEMP" -maxdepth 1 -name 'setup-ravenstash-check.*')"
+run_check MOCK_ACCESS=read MOCK_EXPIRY=2026-12-11T16:45:00.123456+02:00
+grep -Fqx access=read "$case_output"
+grep -Fq '(read) until 14:45 UTC' "$case_log"
+run_check MOCK_ACCESS=read_publish_delete MOCK_EXPIRY=2026-12-11T23:59:00
+grep -Fq '(read + publish + delete) until 23:59 UTC' "$case_log"
+
+expect_check_failure 'did not describe workload wk_7d2mq4xp' MOCK_ACCESS=admin
+expect_check_failure 'did not describe workload wk_7d2mq4xp' MOCK_EXPIRY=soon
+expect_check_failure 'did not describe workload wk_7d2mq4xp' MOCK_RVS_SCENARIO=other-workload
+expect_check_failure 'did not describe workload wk_7d2mq4xp' MOCK_RVS_SCENARIO=not-json
+expect_check_failure \
+  'the CI federation check failed (workload_trust_denied); denial reference dn_q8v3m2xk; see the rvs message above' \
+  MOCK_RVS_SCENARIO=denied
+grep -Fq 'no trust rule of workload wk_7d2mq4xp matches this job' "$case_log"
+expect_check_failure \
+  'the CI federation check failed (oidc_assertion_unavailable); see the rvs message above' \
+  MOCK_RVS_SCENARIO=no-permission
+grep -Fq 'add permissions: id-token: write to this job' "$case_log"
+expect_check_failure 'setup-ravenstash: error: the CI federation check failed; see the rvs message above' \
+  MOCK_RVS_SCENARIO=hostile-error
+if grep -F 'RVS_TOKEN=x' "$case_log"; then
+  fail_test "check printed an unvalidated error field"
+fi
+expect_check_failure 'setup-ravenstash: error: the CI federation check failed; see the rvs message above' \
+  MOCK_RVS_SCENARIO=silent-failure
+test -z "$(find "$RUNNER_TEMP" -maxdepth 1 -name 'setup-ravenstash-check.*')"
+
+# Without python3 the check still gates the step but sets no outputs.
+empty_path="${auth_root}/empty-path"
+mkdir -p "$empty_path"
+run_check PATH="$empty_path" MOCK_RVS_SCENARIO=no-python \
+  || fail_test "check without python3 failed: $(cat "$case_log")"
+test "$(cat "$MOCK_RVS_LOG")" = "auth ci check"
+grep -Fq 'python3 is not available' "$case_log"
+test ! -s "$case_output"
+expect_check_failure 'the CI federation check failed; see the rvs message above' \
+  PATH="$empty_path" MOCK_RVS_SCENARIO=no-python RVS_WORKLOAD=wk_9d2mq4xp
+
+for marker in "${secret_markers[@]}"; do
+  marker_status=0
+  grep -rF -- "$marker" "$auth_root" || marker_status=$?
+  test "$marker_status" -eq 1 \
+    || fail_test "a credential marker reached GITHUB_ENV, GITHUB_OUTPUT, or a log: ${marker}"
+done
+unset ACTIONS_ID_TOKEN_REQUEST_URL ACTIONS_ID_TOKEN_REQUEST_TOKEN RVS_TOKEN
+
 printf 'setup-ravenstash tests passed\n'
