@@ -46,7 +46,7 @@ When the trust denies the job, the step fails with the CLI's message and a denia
 ```yaml
       - uses: rvstash/setup-ravenstash@FULL_COMMIT_SHA # v0.3.0
         with:
-          version: "0.21.0"
+          version: "0.22.0"
           # auth: token is the default
       - name: Publish
         env:
