@@ -1,5 +1,5 @@
 name: Setup Ravenstash
-description: Install a verified portable rvs CLI without APT or a language runtime.
+description: Install a verified portable rvs CLI and configure token or OIDC (CI federation) authentication.
 author: Ravenstash
 
 branding:
@@ -22,6 +22,26 @@ inputs:
     description: Optional GitHub token used only to download release assets.
     required: false
     default: ""
+  auth:
+    description: How rvs authenticates in later steps, token (RVS_TOKEN set by the workflow) or oidc (CI federation).
+    required: false
+    default: token
+  workload:
+    description: Workload reference (wk_...) to act as. Required with auth oidc; not allowed with auth token.
+    required: false
+    default: ""
+  audience:
+    description: Audience rvs requests for the GitHub OIDC token. Only with auth oidc; normally left empty.
+    required: false
+    default: ""
+  api-url:
+    description: Optional https control-plane URL for non-production environments, exported as RVS_API_URL.
+    required: false
+    default: ""
+  check:
+    description: With auth oidc, run one exchange with rvs auth ci check after setup (true, the default) or skip it (false).
+    required: false
+    default: ""
 
 outputs:
   version:
@@ -33,6 +53,15 @@ outputs:
   rvs-path:
     description: Absolute path to the installed rvs executable.
     value: ${{ steps.activate.outputs.rvs-path }}
+  auth:
+    description: Authentication mode configured for rvs, token or oidc.
+    value: ${{ steps.configure.outputs.auth }}
+  account:
+    description: With auth oidc and the check, the account reference (ac_...) the workload acts for. Empty otherwise.
+    value: ${{ steps.check.outputs.account }}
+  access:
+    description: With auth oidc and the check, the trust's access ceiling (read, read_publish, read_publish_delete). Empty otherwise.
+    value: ${{ steps.check.outputs.access }}
 
 runs:
   using: composite
@@ -61,6 +90,27 @@ runs:
         RVS_SETUP_VERSION: ${{ steps.prepare.outputs.version }}
         RVS_SETUP_INSTALL_ROOT: ${{ steps.prepare.outputs.install-root }}
       run: bash "$GITHUB_ACTION_PATH/scripts/activate.sh"
+
+    - id: configure
+      name: Configure Ravenstash authentication
+      shell: bash
+      env:
+        RVS_SETUP_VERSION: ${{ steps.prepare.outputs.version }}
+        RVS_SETUP_AUTH: ${{ inputs.auth }}
+        RVS_SETUP_WORKLOAD: ${{ inputs.workload }}
+        RVS_SETUP_AUDIENCE: ${{ inputs.audience }}
+        RVS_SETUP_API_URL: ${{ inputs.api-url }}
+        RVS_SETUP_CHECK: ${{ inputs.check }}
+      run: bash "$GITHUB_ACTION_PATH/scripts/configure.sh"
+
+    - id: check
+      name: Check Ravenstash CI federation
+      if: steps.configure.outputs.auth == 'oidc' && inputs.check != 'false'
+      shell: bash
+      env:
+        RVS_SETUP_RVS_PATH: ${{ steps.activate.outputs.rvs-path }}
+        RVS_SETUP_WORKLOAD: ${{ inputs.workload }}
+      run: bash "$GITHUB_ACTION_PATH/scripts/check.sh"
 
     - name: Clean up downloaded files
       if: always()
