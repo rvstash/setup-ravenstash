@@ -37,7 +37,12 @@ The action checks that the job can request an OIDC token and that the CLI suppor
 Ravenstash CI federation: workload wk_7d2mq4xp acts for ac_… (read + publish) until 14:05 UTC
 ```
 
-When the trust denies the job, the step fails with the CLI's message and a denial reference (`dn_…`) to look up in the workload's denied attempts.
+When the check fails, the step shows the CLI's message and fails with the Ravenstash error code. A trust denial also carries a denial reference (`dn_…`) to look up in the workload's denied attempts:
+
+```text
+rvs: error: No trust rule of workload wk_7d2mq4xp matches this job (denial dn_…). …
+setup-ravenstash: error: the CI federation check failed (WorkloadTrustDenied); denial reference dn_…; see the rvs message above
+```
 
 ### Long-lived token
 

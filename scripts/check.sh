@@ -2,9 +2,12 @@
 # Run one CI federation exchange so a misconfigured workload or trust fails in
 # the setup step. The session the check obtains lives only in the rvs process.
 #
-# rvs prints its own error message, which never contains a credential, on
-# standard error. Standard output carries JSON; this script reads only fields
-# it validates and never prints that output as-is.
+# With --json, rvs prints the result as JSON on standard output and its
+# messages, an error included, as JSON lines on standard error. An error line is
+# {"level": "error", "message", "code", "details": {"denial_ref", ...}, ...}.
+# This script prints each message as one sanitized line, then the validated
+# code and denial reference; it never prints either stream as-is. rvs messages
+# never contain a credential.
 set -euo pipefail
 export LC_ALL=C
 
@@ -31,33 +34,93 @@ result_directory="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/setup-ravenstash-
 trap 'rm -rf -- "$result_directory"' EXIT
 chmod 0700 "$result_directory"
 result_file="${result_directory}/result.json"
+messages_file="${result_directory}/messages.json"
 
 status=0
-"$rvs_path" auth ci check --json > "$result_file" || status=$?
+"$rvs_path" auth ci check --json > "$result_file" 2> "$messages_file" || status=$?
 
-# Prints one line of validated, space-free fields, or nothing when the output
-# does not have the expected shape. It never prints the raw output.
+# "messages" prints what rvs said on standard error, one sanitized line per
+# message. "failure" and "success" print one line of validated, space-free
+# fields, or nothing when the output does not have the expected shape. No mode
+# prints the raw output.
 read_result() {
-  python3 -I - "$1" "$result_file" "$expected_workload" <<'PYTHON'
+  python3 -I - "$1" "$result_file" "$messages_file" "$expected_workload" <<'PYTHON'
 import json
 import re
 import sys
 from datetime import datetime, timezone
 
-mode, path, expected_workload = sys.argv[1:4]
+mode, path, messages_path, expected_workload = sys.argv[1:5]
 REFERENCE = {
     "account": re.compile(r"ac_[0-9A-Za-z]{1,64}"),
     "workload": re.compile(r"wk_[23456789abcdefghijkmnpqrstuvwxyz]{8}"),
     "denial": re.compile(r"dn_[0-9A-Za-z]{1,64}"),
-    "code": re.compile(r"[a-z][a-z0-9_]{0,63}"),
+    # Ravenstash error codes, such as WorkloadTrustDenied.
+    "code": re.compile(r"[A-Za-z][A-Za-z0-9_]{0,63}"),
 }
 ACCESS = {"read", "read_publish", "read_publish_delete"}
+LEVELS = {"error": "error: ", "warning": "warning: "}
+MAX_LINES = 50
+MAX_LINE_LENGTH = 2000
+CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]+")
+# Defense in depth: rvs never prints a credential, but a line that looks like a
+# JWT (an OIDC token) or a Ravenstash token is redacted anyway.
+CREDENTIAL = re.compile(
+    r"eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*|rvs_[a-z]{3}[A-Za-z0-9_-]{16,}"
+)
 
-try:
-    with open(path, encoding="utf-8") as stream:
-        data = json.load(stream)
-except (OSError, ValueError):
+
+def load(file_path):
+    try:
+        with open(file_path, encoding="utf-8") as stream:
+            return json.load(stream)
+    except (OSError, ValueError):
+        return None
+
+
+def message_lines():
+    """Yield each line rvs printed on standard error, parsed when it is JSON."""
+    try:
+        with open(messages_path, encoding="utf-8", errors="replace") as stream:
+            lines = stream.read().splitlines()
+    except OSError:
+        return
+    for line in lines:
+        if not line.strip():
+            continue
+        try:
+            yield json.loads(line), line
+        except ValueError:
+            yield None, line
+
+
+def clean(text):
+    text = CREDENTIAL.sub("[redacted]", CONTROL.sub(" ", text)).strip()
+    if len(text) > MAX_LINE_LENGTH:
+        text = text[:MAX_LINE_LENGTH] + "..."
+    return text
+
+
+if mode == "messages":
+    # Every line starts with "rvs: ", so none can be read as a workflow command.
+    printed = 0
+    for parsed, line in message_lines():
+        if printed == MAX_LINES:
+            print("rvs: (more messages omitted)")
+            break
+        if isinstance(parsed, dict) and isinstance(parsed.get("message"), str):
+            text = LEVELS.get(parsed.get("level"), "") + parsed["message"]
+        elif parsed is None:
+            text = line
+        else:
+            continue
+        text = clean(text)
+        if text:
+            print("rvs:", text)
+            printed += 1
     sys.exit(0)
+
+data = load(path)
 
 
 def text(value, kind):
@@ -84,6 +147,13 @@ def find(value, key):
 
 
 if mode == "failure":
+    # The last error line rvs printed; standard output only if there is none.
+    errors = [
+        parsed
+        for parsed, _ in message_lines()
+        if isinstance(parsed, dict) and parsed.get("level") == "error"
+    ]
+    data = errors[-1] if errors else data
     code = find(data, "code")
     if code is None and isinstance(data, dict):
         code = data.get("error")
@@ -117,6 +187,8 @@ if moment.tzinfo is None:
 print(account_ref, workload_ref, access, moment.astimezone(timezone.utc).strftime("%H:%M"))
 PYTHON
 }
+
+read_result messages >&2 || true
 
 if (( status != 0 )); then
   details="$(read_result failure || true)"

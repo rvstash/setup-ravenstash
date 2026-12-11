@@ -526,19 +526,26 @@ case "\${MOCK_RVS_SCENARIO:-success}" in
   other-workload) printf '%s\n' "\${success//wk_7d2mq4xp/wk_9d2mq4xp}" ;;
   not-json) printf 'Workload wk_7d2mq4xp acts for marker-unexpected-field-b2c4\n' ;;
   no-python) printf 'Workload wk_7d2mq4xp acts for ac_k3n8q2mz (read + publish)\n' ;;
+  success-warning)
+    printf '%s\n' '{"level": "warning", "message": "A newer rvs release is available."}' >&2
+    printf '%s\n' "\$success"
+    ;;
   denied)
-    printf 'rvs: error: no trust rule of workload wk_7d2mq4xp matches this job (denial dn_q8v3m2xk)\n' >&2
-    printf '%s\n' '{"error": {"code": "workload_trust_denied", "message": "marker-unexpected-field-b2c4", "denial_ref": "dn_q8v3m2xk"}}'
-    exit 77
+    printf '%s\n' '{"level": "warning", "message": "The Ravenstash API route is deprecated."}' >&2
+    printf '%s\n' '{"level": "error", "message": "No trust rule of workload wk_7d2mq4xp matches this job (denial dn_q8v3m2xk).", "code": "WorkloadTrustDenied", "http_status": 403, "details": {"denial_ref": "dn_q8v3m2xk"}, "request_id": "req_4k2m", "retryable": false, "debug": "marker-unexpected-field-b2c4"}' >&2
+    exit 78
+    ;;
+  api-envelope)
+    printf '%s\n' '{"error": {"code": "WorkloadTrustDenied", "message": "marker-unexpected-field-b2c4", "details": {"reason": null, "denial_ref": "dn_q8v3m2xk", "retry_after": null}}, "request_id": "req_4k2m"}'
+    exit 78
     ;;
   no-permission)
-    printf 'rvs: error: add permissions: id-token: write to this job\n' >&2
-    printf '%s\n' '{"error": "oidc_assertion_unavailable", "detail": "marker-unexpected-field-b2c4"}'
+    printf '%s\n' '{"level": "error", "message": "CI federation (RVS_WORKLOAD) needs this job OIDC identity token, and there is none. Add permissions: id-token: write to this job.", "code": "OidcTokenMissing", "retryable": false}' >&2
     exit 78
     ;;
   hostile-error)
-    printf 'rvs: error: something failed\n' >&2
-    printf '%s\n' '{"error": {"code": "bad\nRVS_TOKEN=x", "denial_ref": "dn_x marker-unexpected-field-b2c4"}}'
+    printf '%s\n' '::warning::plain-text-line' >&2
+    printf '%s\n' '{"level": "error", "message": "something failed\n::error::injected eyJhbGciOiJSUzI1NiJ9.eyJhdWQiOiJ4In0.c2lnbmF0dXJl rvs_wisAAAAAAAAAAAAAAAAAAAAAAAA", "code": "bad\nRVS_TOKEN=x", "details": {"denial_ref": "dn_x marker-unexpected-field-b2c4"}}' >&2
     exit 1
     ;;
   silent-failure) exit 1 ;;
@@ -585,18 +592,36 @@ expect_check_failure 'did not describe workload wk_7d2mq4xp' MOCK_ACCESS=admin
 expect_check_failure 'did not describe workload wk_7d2mq4xp' MOCK_EXPIRY=soon
 expect_check_failure 'did not describe workload wk_7d2mq4xp' MOCK_RVS_SCENARIO=other-workload
 expect_check_failure 'did not describe workload wk_7d2mq4xp' MOCK_RVS_SCENARIO=not-json
+run_check MOCK_RVS_SCENARIO=success-warning \
+  || fail_test "check with a warning failed: $(cat "$case_log")"
+test "$(cat "$case_log")" = "$(printf '%s\n' \
+  'rvs: warning: A newer rvs release is available.' \
+  'Ravenstash CI federation: workload wk_7d2mq4xp acts for ac_k3n8q2mz (read + publish) until 14:05 UTC')" \
+  || fail_test "unexpected check output with a warning: $(cat "$case_log")"
 expect_check_failure \
-  'the CI federation check failed (workload_trust_denied); denial reference dn_q8v3m2xk; see the rvs message above' \
+  'the CI federation check failed (WorkloadTrustDenied); denial reference dn_q8v3m2xk; see the rvs message above' \
   MOCK_RVS_SCENARIO=denied
-grep -Fq 'no trust rule of workload wk_7d2mq4xp matches this job' "$case_log"
+test "$(cat "$case_log")" = "$(printf '%s\n' \
+  'rvs: warning: The Ravenstash API route is deprecated.' \
+  'rvs: error: No trust rule of workload wk_7d2mq4xp matches this job (denial dn_q8v3m2xk).' \
+  'setup-ravenstash: error: the CI federation check failed (WorkloadTrustDenied); denial reference dn_q8v3m2xk; see the rvs message above')" \
+  || fail_test "unexpected denied output: $(cat "$case_log")"
 expect_check_failure \
-  'the CI federation check failed (oidc_assertion_unavailable); see the rvs message above' \
+  'the CI federation check failed (WorkloadTrustDenied); denial reference dn_q8v3m2xk; see the rvs message above' \
+  MOCK_RVS_SCENARIO=api-envelope
+expect_check_failure \
+  'the CI federation check failed (OidcTokenMissing); see the rvs message above' \
   MOCK_RVS_SCENARIO=no-permission
-grep -Fq 'add permissions: id-token: write to this job' "$case_log"
+grep -Fq 'rvs: error: CI federation (RVS_WORKLOAD) needs this job OIDC identity token' "$case_log"
+grep -Fq 'Add permissions: id-token: write to this job.' "$case_log"
 expect_check_failure 'setup-ravenstash: error: the CI federation check failed; see the rvs message above' \
   MOCK_RVS_SCENARIO=hostile-error
-if grep -F 'RVS_TOKEN=x' "$case_log"; then
-  fail_test "check printed an unvalidated error field"
+grep -Fqx 'rvs: ::warning::plain-text-line' "$case_log" \
+  || fail_test "check did not show a plain rvs line: $(cat "$case_log")"
+grep -Fq 'rvs: error: something failed ::error::injected [redacted] [redacted]' "$case_log" \
+  || fail_test "check did not sanitize the rvs message: $(cat "$case_log")"
+if grep -E 'RVS_TOKEN=x|^::|eyJhbGci|rvs_wisAAAA' "$case_log"; then
+  fail_test "check printed an unvalidated error field, a workflow command, or a credential"
 fi
 expect_check_failure 'setup-ravenstash: error: the CI federation check failed; see the rvs message above' \
   MOCK_RVS_SCENARIO=silent-failure
