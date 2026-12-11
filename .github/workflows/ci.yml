@@ -83,9 +83,14 @@ jobs:
           INSTALLED_VERSION: ${{ steps.setup.outputs.version }}
           CACHE_HIT: ${{ steps.setup.outputs.cache-hit }}
           RVS_PATH: ${{ steps.setup.outputs.rvs-path }}
+          AUTH_MODE: ${{ steps.setup.outputs.auth }}
         run: |
           test "$INSTALLED_VERSION" = "$EXPECTED_VERSION"
           test "$CACHE_HIT" = false
+          # Token mode is the default and pins rvs to RVS_TOKEN.
+          test "$AUTH_MODE" = token
+          test "$RVS_AUTH" = token
+          test -z "${RVS_WORKLOAD:-}"
           test "$(command -v rvs)" = "$RVS_PATH"
           test "$(rvs --version)" = "Ravenstash CLI ${EXPECTED_VERSION}"
           test "$(ravenstash --version)" = "Ravenstash CLI ${EXPECTED_VERSION}"
@@ -173,3 +178,102 @@ jobs:
           action, installer = receipt(sys.argv[1]), receipt(sys.argv[2])
           assert action == installer, (action, installer)
           PYTHON
+
+  oidc-missing-permission:
+    name: OIDC without the id-token permission
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out exact source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up CI federation without the permission
+        id: setup
+        continue-on-error: true
+        uses: ./
+        with:
+          version: ${{ env.RVS_CLI_VERSION }}
+          auth: oidc
+          workload: wk_7d2mq4xp
+      - name: Check that the setup failed closed
+        env:
+          SETUP_OUTCOME: ${{ steps.setup.outcome }}
+          AUTH_MODE: ${{ steps.setup.outputs.auth }}
+        run: |
+          test "$SETUP_OUTCOME" = failure
+          test -z "$AUTH_MODE"
+          test -z "${RVS_AUTH:-}"
+          test -z "${RVS_WORKLOAD:-}"
+          test -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}"
+          # The CLI was installed, so the failure came from the configure step.
+          test "$(rvs --version)" = "Ravenstash CLI ${RVS_CLI_VERSION}"
+          # Run that step again in this job's environment to check its message.
+          probe="${RUNNER_TEMP}/missing-permission"
+          install -d -m 0700 "$probe"
+          status=0
+          RVS_SETUP_VERSION="$RVS_CLI_VERSION" RVS_SETUP_AUTH=oidc RVS_SETUP_WORKLOAD=wk_7d2mq4xp \
+            GITHUB_ENV="${probe}/env" GITHUB_OUTPUT="${probe}/output" \
+            bash scripts/configure.sh 2> "${probe}/stderr" || status=$?
+          cat "${probe}/stderr"
+          test "$status" -ne 0
+          # shellcheck disable=SC2016 # The backticks are part of the message.
+          grep -F 'add `permissions: id-token: write` to this job; workflows triggered from forks never receive an OIDC token' \
+            "${probe}/stderr"
+          test ! -s "${probe}/env"
+
+  oidc-staging:
+    name: OIDC against staging
+    # The staging workload, its trust for this repository, and the fixture
+    # repository are configured as repository variables, never committed. The
+    # job is skipped until they exist, and pull requests never run it.
+    if: >-
+      contains(fromJSON('["push", "schedule", "workflow_dispatch"]'), github.event_name)
+      && vars.RVS_STAGING_WORKLOAD != ''
+      && vars.RVS_STAGING_API_URL != ''
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Check out exact source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up CI federation
+        id: setup
+        uses: ./
+        with:
+          version: ${{ env.RVS_CLI_VERSION }}
+          auth: oidc
+          workload: ${{ vars.RVS_STAGING_WORKLOAD }}
+          api-url: ${{ vars.RVS_STAGING_API_URL }}
+      - name: Check the federation result
+        env:
+          AUTH_MODE: ${{ steps.setup.outputs.auth }}
+          ACCOUNT: ${{ steps.setup.outputs.account }}
+          ACCESS: ${{ steps.setup.outputs.access }}
+          EXPECTED_WORKLOAD: ${{ vars.RVS_STAGING_WORKLOAD }}
+        run: |
+          test "$AUTH_MODE" = oidc
+          [[ "$ACCOUNT" == ac_* ]]
+          case "$ACCESS" in
+            read | read_publish | read_publish_delete) ;;
+            *) exit 1 ;;
+          esac
+          test "$RVS_AUTH" = oidc
+          test "$RVS_WORKLOAD" = "$EXPECTED_WORKLOAD"
+          rvs auth ci check
+      - name: Install a fixture package through rvs
+        env:
+          FIXTURE_TARGET: ${{ vars.RVS_STAGING_FIXTURE_TARGET }}
+          FIXTURE_PACKAGE: ${{ vars.RVS_STAGING_FIXTURE_PACKAGE }}
+        run: |
+          if [[ -z "$FIXTURE_TARGET" || -z "$FIXTURE_PACKAGE" ]]; then
+            echo "::error::Set the RVS_STAGING_FIXTURE_TARGET and RVS_STAGING_FIXTURE_PACKAGE repository variables."
+            exit 1
+          fi
+          python3 -m venv "${RUNNER_TEMP}/fixture-venv"
+          # shellcheck disable=SC1091
+          source "${RUNNER_TEMP}/fixture-venv/bin/activate"
+          rvs pip install --no-deps "$FIXTURE_PACKAGE" --rvs-target "$FIXTURE_TARGET"
+          python -m pip show "${FIXTURE_PACKAGE%%[=<>!~ ]*}"
