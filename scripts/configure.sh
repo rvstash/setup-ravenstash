@@ -60,8 +60,9 @@ case "$check" in
 esac
 
 if [[ -n "$api_url" ]]; then
-  (( ${#api_url} <= 2048 )) && [[ "$api_url" =~ $api_url_pattern ]] \
-    || fail "api-url must be an https:// URL without credentials, a query string, or a fragment"
+  if (( ${#api_url} > 2048 )) || ! [[ "$api_url" =~ $api_url_pattern ]]; then
+    fail "api-url must be an https:// URL without credentials, a query string, or a fragment"
+  fi
 fi
 
 if [[ "$auth" == token ]]; then
