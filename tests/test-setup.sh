@@ -18,6 +18,63 @@ sha256_of() {
   fi
 }
 
+# The OpenSSL check that macOS targets use, against real release signatures
+# and with the platform's own OpenSSL: LibreSSL in /usr/bin/openssl on macOS.
+openssl_command="$(command -v openssl)" || fail_test "these tests need openssl"
+[[ "$(uname -s)" != Darwin ]] || openssl_command=/usr/bin/openssl
+# shellcheck source=scripts/openpgp.sh
+source "${root}/scripts/openpgp.sh"
+fixtures="${root}/tests/fixtures"
+verify_check=0
+openssl_verifies() {
+  verify_check=$((verify_check + 1))
+  verify_signature_with_openssl "$openssl_command" "$1" "$2" "$3" \
+    "${temporary_directory}/openssl-${verify_check}"
+}
+for release in 0.15.0 0.22.0; do
+  inventory="${fixtures}/ravenstash-cli-v${release}-checksums.txt"
+  openssl_verifies "${root}/keys/ravenstash-cli.pem" "$inventory" "${inventory}.asc" \
+    || fail_test "the ${release} release signature did not verify with OpenSSL"
+done
+inventory="${fixtures}/ravenstash-cli-v0.22.0-checksums.txt"
+cp "$inventory" "${temporary_directory}/changed-inventory"
+printf '\n' >> "${temporary_directory}/changed-inventory"
+head -c 300 "${inventory}.asc" > "${temporary_directory}/truncated.asc"
+printf -- '-----END PGP SIGNATURE-----\n' >> "${temporary_directory}/truncated.asc"
+printf '\377\376 not armor\n' > "${temporary_directory}/binary.asc"
+"$openssl_command" genrsa -out "${temporary_directory}/other.key" 2048 2>/dev/null
+"$openssl_command" rsa -in "${temporary_directory}/other.key" -pubout \
+  -out "${temporary_directory}/other.pem" 2>/dev/null
+for case_name in changed-inventory other-release truncated binary other-key; do
+  key="${root}/keys/ravenstash-cli.pem"
+  document="$inventory"
+  signature="${inventory}.asc"
+  case "$case_name" in
+    changed-inventory) document="${temporary_directory}/changed-inventory" ;;
+    other-release) signature="${fixtures}/ravenstash-cli-v0.15.0-checksums.txt.asc" ;;
+    truncated) signature="${temporary_directory}/truncated.asc" ;;
+    binary) signature="${temporary_directory}/binary.asc" ;;
+    other-key) key="${temporary_directory}/other.pem" ;;
+  esac
+  if openssl_verifies "$key" "$document" "$signature" 2>"${temporary_directory}/openssl.err"; then
+    fail_test "OpenSSL accepted the ${case_name} signature"
+  fi
+  [[ ! -s "${temporary_directory}/openssl.err" ]] \
+    || fail_test "the ${case_name} check wrote to stderr: $(<"${temporary_directory}/openssl.err")"
+done
+
+# The OpenSSL key is the pinned OpenPGP key.
+command -v gpg >/dev/null 2>&1 || fail_test "the key pin check needs gpg"
+install -d -m 0700 "${temporary_directory}/key-check"
+pinned_modulus="$(
+  gpg --no-options --homedir "${temporary_directory}/key-check" --batch --with-colons --with-key-data \
+    --show-keys "${root}/keys/ravenstash-cli.asc" 2>/dev/null \
+    | awk -F: '$1 == "pkd" && $2 == 0 { print $4; exit }'
+)"
+pem_modulus="$("$openssl_command" rsa -pubin -in "${root}/keys/ravenstash-cli.pem" -noout -modulus)"
+[[ -n "$pinned_modulus" && "Modulus=${pinned_modulus}" == "$pem_modulus" ]] \
+  || fail_test "keys/ravenstash-cli.pem is not the pinned release-signing key"
+
 # Release fixtures: one portable archive per variant, served by a mock curl
 # together with a checksum inventory that names the archive being served.
 releases="${temporary_directory}/releases"
@@ -221,6 +278,9 @@ install_root="${RUNNER_TOOL_CACHE}/ravenstash-cli/0.15.1/${target}"
 grep -Fx "install-root=${install_root}" "$GITHUB_OUTPUT"
 work_root="$(sed -n 's/^work-root=//p' "$GITHUB_OUTPUT")"
 [[ "$work_root" == "${RUNNER_TEMP}"/setup-ravenstash.* && -d "$work_root" ]]
+# The mock releases below are authenticated by the mock gpg, which only Linux
+# targets use; macOS targets use the OpenSSL check tested above.
+target="linux-${expected_architecture}"
 
 for variant in good missing-launcher outside-path; do
   make_archive "$variant" 0.15.1 "$target"

@@ -102,8 +102,8 @@ The action never accepts a credential as an input, and never reads, prints, expo
 
 Every run downloads three assets of the requested CLI release in parallel: the native portable archive, the release's checksum inventory, and the inventory's detached OpenPGP signature. Verification cannot be disabled:
 
-- The action bundles the public release-signing key and checks its fingerprint.
-- It verifies the inventory signature with that key, requires exactly one inventory line for the archive, and compares the archive's SHA-256 with it.
+- The action bundles the public release-signing key: the OpenPGP key, whose fingerprint it checks, and the same key as an RSA public key for OpenSSL.
+- It verifies the inventory signature with that key, requires exactly one inventory line for the archive, and compares the archive's SHA-256 with it. On macOS it verifies with the system OpenSSL, so GnuPG is not needed. On Linux it uses GnuPG when the runner has it and OpenSSL otherwise.
 - It refuses archive members outside the release directory, unpacks the verified archive, and checks that the `rvs`, `ravenstash`, and `docker-credential-rvs` launchers are present before adding them to `PATH`.
 
 The action does not use GitHub Actions cache, and it does not trust a CLI an earlier job left in the runner tool cache: a rerun on a self-hosted runner replaces that version's directory with a freshly verified one. On GitHub-hosted runners a verified install from GitHub Releases takes about as long as restoring a cache entry of the same size, so a cache would save little and would add an input that later jobs run without checking. The optional `github-token` reaches curl through a private header file in the job's temporary directory, deleted as soon as the downloads finish; it never appears on a command line.

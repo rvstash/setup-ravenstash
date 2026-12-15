@@ -1,0 +1,15 @@
+467070d7d86bc5a15a1c97696f3fbcf35f5bb862e2a2e711c064bcc9798eb149  ravenstash-cli-install.ps1
+f7475ff7de495cd2d1fcbee3fced53888ffd102b8f92f5768769cbbd4f99d205  ravenstash-cli-install.sh
+7563849eed839fc601685135ddea4a55f903e0539a8e75d21905fa9415b7a7f9  ravenstash-cli-source-identity.txt
+c71e5166797380bae4b21691299357a0d24e084ea5a25b1e3408ac4a5b30dd2a  ravenstash-cli-v0.15.0-linux-amd64.tar.gz
+09b42e1b0f04cb520ce3cdfdacd2362ae7209fbb676596a74ae4941209383055  ravenstash-cli-v0.15.0-linux-arm64.tar.gz
+c94120696af0c6a3b156d50de1f8b0bcb10106b5296496f6504454f038b00885  ravenstash-cli-v0.15.0-linux-musl-amd64.tar.gz
+4d8cc8d11672980e15049f656433e9b684c807f05e3dedaa611084dd137cc8ef  ravenstash-cli-v0.15.0-linux-musl-arm64.tar.gz
+6b5cdfae6f094f391ec82a3b24f888403f1474a17d52a8fb87574444509465ae  ravenstash-cli-v0.15.0-macos-amd64.tar.gz
+00f6edd9351a6675120618b6c7dc0c2e6313ebb4ea2c934b2824b7827e1b2d85  ravenstash-cli-v0.15.0-macos-arm64.tar.gz
+5daf05185a40bcdd1dae7b108b6a775ec97a0c6d3e075f7d0462e0846fcb14df  ravenstash-cli-v0.15.0-package-manifests.tar.gz
+c093917ce607c8957eb0a4412967bf673912fef93fffacdfe43f306eb4bbac73  ravenstash-cli-v0.15.0-sbom.cdx.json
+f6fc828ca7c84848642a59f7afc5ffb46d1546bd980b18d6fc8135469bc8409d  ravenstash-cli-v0.15.0-windows-amd64.zip
+58b594a2471187bf153343a7a14776e6abdad2afc6c1867a91f9226d17ffb404  ravenstash-cli-v0.15.0-windows-arm64.zip
+016a392ad172d5860c2b171862b5bcab1a769bdbb377e478a1554828a2c806a6  ravenstash-cli_0.15.0_amd64.deb
+f890a99de269c289d63230e53d7774d2d1eed101953f86a2158080649b78853a  ravenstash-cli_0.15.0_arm64.deb

@@ -66,6 +66,9 @@ jobs:
           # The oldest supported CLI release.
           - runner: ubuntu-24.04
             version: "0.15.0"
+          # macOS checks the signature with the system OpenSSL; check the oldest one too.
+          - runner: macos-15
+            version: "0.15.0"
     runs-on: ${{ matrix.runner }}
     steps:
       - name: Check out exact source
@@ -95,6 +98,32 @@ jobs:
           test "$(rvs --version)" = "Ravenstash CLI ${EXPECTED_VERSION}"
           test "$(ravenstash --version)" = "Ravenstash CLI ${EXPECTED_VERSION}"
           command -v docker-credential-rvs
+
+  install-without-gnupg:
+    name: Install on Linux without GnuPG
+    runs-on: ubuntu-24.04
+    container:
+      image: debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+    steps:
+      - name: Install the tools the action needs, without GnuPG
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends ca-certificates curl openssl
+          if command -v gpg; then
+            echo "the container unexpectedly has gpg" >&2
+            exit 1
+          fi
+      - name: Check out exact source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install an exact release
+        id: setup
+        uses: ./
+        with:
+          version: ${{ env.RVS_CLI_VERSION }}
+      - name: Check the installed command
+        run: test "$(rvs --version)" = "Ravenstash CLI ${RVS_CLI_VERSION}"
 
   install-with-token:
     name: Install with a GitHub token

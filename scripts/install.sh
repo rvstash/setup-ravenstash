@@ -29,8 +29,26 @@ esac
 [[ "$install_root" == /* && "$install_root" != / ]] \
   || fail "the install root must be an absolute directory other than /"
 key="${action_root}/keys/ravenstash-cli.asc"
-[[ -f "$key" ]] || fail "the pinned Ravenstash release-signing key is missing"
-for command in awk curl gpg install mv tar; do
+key_pem="${action_root}/keys/ravenstash-cli.pem"
+[[ -f "$key" && -f "$key_pem" ]] || fail "the pinned Ravenstash release-signing key is missing"
+# macOS ships no GnuPG, so there the signature is checked with the system
+# OpenSSL. Linux uses GnuPG when the runner has it and OpenSSL otherwise.
+openssl_command=""
+case "$target" in
+  macos-*) openssl_command=/usr/bin/openssl ;;
+  *)
+    if ! command -v gpg >/dev/null 2>&1; then
+      openssl_command="$(command -v openssl)" \
+        || fail "GnuPG or OpenSSL is required to authenticate the release"
+    fi
+    ;;
+esac
+if [[ -n "$openssl_command" ]]; then
+  required_commands=(awk curl dd install mv od tar tr "$openssl_command")
+else
+  required_commands=(awk curl gpg install mv tar)
+fi
+for command in "${required_commands[@]}"; do
   command -v "$command" >/dev/null 2>&1 || fail "required command not found: ${command}"
 done
 if command -v sha256sum >/dev/null 2>&1; then
@@ -47,7 +65,7 @@ archive_name="${archive_prefix}.tar.gz"
 checksums_name="ravenstash-cli-v${version}-checksums.txt"
 signature_name="${checksums_name}.asc"
 downloads="${work_root}/downloads"
-install -d -m 0700 "$downloads" "${work_root}/gnupg"
+install -d -m 0700 "$downloads"
 auth_header=""
 extracted=""
 remove_temporary_files() {
@@ -133,19 +151,28 @@ if [[ -n "$auth_header" ]]; then
 fi
 (( download_failed == 0 )) || exit 1
 
-gnupg_home="${work_root}/gnupg"
-fingerprint="$(
-  gpg --no-options --homedir "$gnupg_home" --batch --with-colons \
-    --import-options show-only --import "$key" 2>/dev/null \
-    | awk -F: '$1 == "fpr" { print $10; exit }'
-)"
-[[ "$fingerprint" == "3B7C20FC370D1A7C813DF3A2E9679F951AD8BAA0" ]] \
-  || fail "the bundled release-signing key has an unexpected fingerprint"
-gpg --no-options --homedir "$gnupg_home" --batch --import "$key" >/dev/null 2>&1 \
-  || fail "the Ravenstash release-signing key could not be imported"
-gpg --no-options --homedir "$gnupg_home" --batch \
-  --verify "${downloads}/${signature_name}" "${downloads}/${checksums_name}" >/dev/null 2>&1 \
-  || fail "the Ravenstash release checksum signature is invalid"
+if [[ -n "$openssl_command" ]]; then
+  # shellcheck source=scripts/openpgp.sh
+  source "${action_root}/scripts/openpgp.sh"
+  verify_signature_with_openssl "$openssl_command" "$key_pem" \
+    "${downloads}/${checksums_name}" "${downloads}/${signature_name}" "${work_root}/openssl" \
+    || fail "the Ravenstash release checksum signature is invalid"
+else
+  gnupg_home="${work_root}/gnupg"
+  install -d -m 0700 "$gnupg_home"
+  fingerprint="$(
+    gpg --no-options --homedir "$gnupg_home" --batch --with-colons \
+      --import-options show-only --import "$key" 2>/dev/null \
+      | awk -F: '$1 == "fpr" { print $10; exit }'
+  )"
+  [[ "$fingerprint" == "3B7C20FC370D1A7C813DF3A2E9679F951AD8BAA0" ]] \
+    || fail "the bundled release-signing key has an unexpected fingerprint"
+  gpg --no-options --homedir "$gnupg_home" --batch --import "$key" >/dev/null 2>&1 \
+    || fail "the Ravenstash release-signing key could not be imported"
+  gpg --no-options --homedir "$gnupg_home" --batch \
+    --verify "${downloads}/${signature_name}" "${downloads}/${checksums_name}" >/dev/null 2>&1 \
+    || fail "the Ravenstash release checksum signature is invalid"
+fi
 
 expected="$(
   awk -v name="$archive_name" \

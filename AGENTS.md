@@ -12,7 +12,7 @@ This repository owns the public `setup-ravenstash` GitHub Action. The action ins
 - Install the CLI's signed portable release archive and reproduce the layout, command links, and receipt of the CLI's portable installer; the `installer-parity` CI job enforces this. Do not use APT, pip, npm, Homebrew, or another package manager to install `rvs`.
 - Install only the exact CLI version the workflow names. Do not add a default version, resolve a "latest" release, or download anything but the requested release's assets.
 - Signature and checksum verification are mandatory and cannot be disabled.
-- Keep the release-signing public key pinned in `keys/`; key rotation requires an explicitly reviewed action update before a CLI release trusts the new key.
+- Keep the release-signing public key pinned in `keys/`, both as the OpenPGP key (`ravenstash-cli.asc`) and as the matching RSA public key (`ravenstash-cli.pem`) that the OpenSSL check uses; `tests/test-setup.sh` checks that they are the same key. Key rotation requires an explicitly reviewed action update of both files before a CLI release trusts the new key.
 - Verify the release on every run. Do not reintroduce GitHub Actions cache or reuse a CLI an earlier job left on the runner without verifying it again.
 - Keep the initial action compatible with GitHub-hosted Linux and macOS runners. Add Windows only with equivalent release authentication and tests.
 - Pin every third-party action by full commit SHA.
