@@ -25,7 +25,7 @@ jobs:
       - uses: actions/checkout@FULL_COMMIT_SHA # vX
       - uses: rvstash/setup-ravenstash@FULL_COMMIT_SHA # v0.3.0
         with:
-          version: "0.22.0"
+          version: "0.23.1"
           auth: oidc
           workload: wk_7d2mq4xp
       - run: rvs uv sync
@@ -51,7 +51,7 @@ setup-ravenstash: error: the CI federation check failed (WorkloadTrustDenied); d
 ```yaml
       - uses: rvstash/setup-ravenstash@FULL_COMMIT_SHA # v0.3.0
         with:
-          version: "0.22.0"
+          version: "0.23.1"
           # auth: token is the default
       - name: Publish
         env:
