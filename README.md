@@ -6,6 +6,8 @@ The action installs exactly the CLI version your workflow names. It never resolv
 
 The action requires CLI 0.15.0 or later, and CLI 0.22.0 or later for CI federation. It fails closed instead of silently falling back to APT on Debian-family runners.
 
+For GitLab CI/CD, use its counterpart, the [`ravenstash/setup-ravenstash`](https://gitlab.com/ravenstash/setup-ravenstash) CI/CD component.
+
 ## Usage
 
 The action supports two ways for `rvs` to authenticate, chosen with the `auth` input. The [GitHub Actions guide](https://docs.ravenstash.com/ci/github-actions/) and the [CI federation guide](https://docs.ravenstash.com/ci/federation/) cover the Ravenstash side of each.
