@@ -25,7 +25,7 @@ jobs:
       id-token: write
     steps:
       - uses: actions/checkout@FULL_COMMIT_SHA # vX
-      - uses: rvstash/setup-ravenstash@FULL_COMMIT_SHA # v0.3.0
+      - uses: rvstash/setup-ravenstash@FULL_COMMIT_SHA # v0.3.1
         with:
           version: "0.23.1"
           auth: oidc
@@ -51,7 +51,7 @@ setup-ravenstash: error: the CI federation check failed (WorkloadTrustDenied); d
 `auth: token` is the default. The job uses an `RVS_TOKEN` from a CI secret, set only on the steps that need it:
 
 ```yaml
-      - uses: rvstash/setup-ravenstash@FULL_COMMIT_SHA # v0.3.0
+      - uses: rvstash/setup-ravenstash@FULL_COMMIT_SHA # v0.3.1
         with:
           version: "0.23.1"
           # auth: token is the default
@@ -125,6 +125,11 @@ shellcheck scripts/*.sh tests/*.sh
 ## Versioning
 
 The action has its own version, independent of the CLI it installs. Releases are immutable `vX.Y.Z` tags. While the action is 0.x, a minor release may change inputs or behavior; patch releases do not. Pin the full commit SHA with the tag as a comment, as in the usage examples, so Dependabot or Renovate can propose action updates. A CLI release does not need a new action release.
+
+### Changes in v0.3.1
+
+- Runners without GnuPG can use the action: macOS checks the release signature with the system OpenSSL (LibreSSL), and Linux falls back to OpenSSL when `gpg` is missing. The check accepts only what CLI releases contain (one v4 binary-document signature, RSA, SHA-512), against the same pinned key.
+- Tested with CLI 0.23.1.
 
 ### Changes in v0.3.0
 
