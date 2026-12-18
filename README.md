@@ -27,7 +27,7 @@ jobs:
       - uses: actions/checkout@FULL_COMMIT_SHA # vX
       - uses: rvstash/setup-ravenstash@FULL_COMMIT_SHA # v0.3.1
         with:
-          version: "0.23.1"
+          version: "0.24.0"
           auth: oidc
           workload: wk_7d2mq4xp
       - run: rvs uv sync
@@ -53,7 +53,7 @@ setup-ravenstash: error: the CI federation check failed (WorkloadTrustDenied); d
 ```yaml
       - uses: rvstash/setup-ravenstash@FULL_COMMIT_SHA # v0.3.1
         with:
-          version: "0.23.1"
+          version: "0.24.0"
           # auth: token is the default
       - name: Publish
         env:
@@ -64,6 +64,10 @@ setup-ravenstash: error: the CI federation check failed (WorkloadTrustDenied); d
 ```
 
 `rvs` acts for the account that owns `RVS_TOKEN`, so the job does not select an account. The action sets `RVS_AUTH=token`, so `rvs` uses only `RVS_TOKEN` and never a login stored on a self-hosted runner. It does not look for `RVS_TOKEN` itself, because the workflow sets it on later steps. CLI releases before 0.22.0 ignore `RVS_AUTH`, so token mode works with every supported version.
+
+### Pinned projects
+
+A project pinned with `rvs art native init` needs no `rvs art select` or `--rvs-target` for `rvs uv`, `rvs npm`, and `rvs pnpm` installs, nor for their publishes when the pin is a repository; a project pinned to a mirror needs one only to publish. `rvs` reads the pin from the committed project files, so the job does not run `rvs art native init`.
 
 ### What the action does with credentials
 
