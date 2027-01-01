@@ -16,7 +16,7 @@ permissions:
 
 env:
   # The CLI release this action version is tested and documented with.
-  RVS_CLI_VERSION: "0.24.0"
+  RVS_CLI_VERSION: "0.25.0"
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -250,7 +250,7 @@ jobs:
             "${probe}/stderr"
           test ! -s "${probe}/env"
 
-  oidc-staging:
+  staging-oidc:
     name: OIDC against staging
     # The staging workload, its trust for this repository, and the fixture
     # repository are configured as repository variables, never committed. The
